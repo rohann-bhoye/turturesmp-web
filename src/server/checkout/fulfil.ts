@@ -20,7 +20,7 @@ export async function markOrderPaid(p: {
   currency: string;
 }): Promise<PaidResult> {
   await connectDB();
-  const order = await Order.findOne({ provider: p.provider, providerOrderId: p.providerOrderId });
+  const order = await Order.findOne({ provider: p.provider, providerOrderId: p.providerOrderId }).select("-manualPaymentProof.image");
   if (!order) return { result: "unknown", message: "no matching order" };
 
   if (order.status !== "pending") {
@@ -51,7 +51,7 @@ export async function markOrderPaid(p: {
       $push: { deliveryLog: { at: new Date(), step: "payment", ok: true, message: `paid via ${p.provider}` } },
     },
     { new: true }
-  );
+  ).select("-manualPaymentProof.image");
   if (!paid) return { result: "already", message: "handled concurrently" };
 
   if (paid.couponCode) await Coupon.updateOne({ code: paid.couponCode }, { $inc: { used: 1 } });

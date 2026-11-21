@@ -73,7 +73,7 @@ async function load(orderNo: string, userId: string) {
   if (!process.env.MONGODB_URI) return null;
   await connectDB();
   // Scoped by userId: only the owner of the order can see it.
-  const o = await Order.findOne({ orderNo, userId }).lean();
+  const o = await Order.findOne({ orderNo, userId }).select("-manualPaymentProof.image").lean();
   if (!o) return null;
   return {
     orderNo: o.orderNo,

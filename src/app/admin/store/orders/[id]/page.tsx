@@ -1,12 +1,14 @@
 import Link from "next/link";
+import Image from "next/image";
 import { notFound } from "next/navigation";
 import { connectDB } from "@/server/db";
 import { requireRole } from "@/server/guard";
 import { hasRole } from "@/server/roles";
 import { BridgeCommand } from "@/server/models/BridgeCommand";
 import { Entitlement, Order } from "@/server/models/Store";
+import { User } from "@/server/models/User";
 import { formatMoney, type Currency } from "@/server/store/pricing";
-import { addOrderNote, cancelOrder, markOrderPaid, redeliverOrder, refundOrder } from "../../actions";
+import { addOrderNote, cancelOrder, markOrderPaid, redeliverOrder, refundOrder, rejectManualPaymentProof } from "../../actions";
 import { fmtDate, statusClass, storeHref } from "../../_lib";
 import "../../../store.css";
 
@@ -21,15 +23,19 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   if (!/^[a-f0-9]{24}$/i.test(id)) notFound();
 
   await connectDB();
-  const order = await Order.findById(id).lean();
+  const order = await Order.findById(id).select("-manualPaymentProof.image").lean();
   if (!order) notFound();
-  const [commands, ents] = await Promise.all([
+  const [commands, ents, buyer] = await Promise.all([
     BridgeCommand.find({ orderId: order._id }).sort({ createdAt: 1 }).limit(100).lean(),
     Entitlement.find({ orderId: order._id }).sort({ createdAt: 1 }).lean(),
+    admin && order.userId ? User.findById(order.userId).select("username discordId").lean() : Promise.resolve(null),
   ]);
   const cur = order.currency as Currency;
   const s = order.status;
-  const canPay = admin && order.provider === "manual" && s === "pending";
+  const customerManualPayment = order.manualPaymentRequired === true;
+  const proofStatus = order.manualPaymentProof?.status || "not_submitted";
+  const canPay = admin && order.provider === "manual" && s === "pending" && (!customerManualPayment || proofStatus === "submitted");
+  const canRejectProof = admin && customerManualPayment && s === "pending" && proofStatus === "submitted";
   const canRedeliver = admin && (s === "delivered" || (s === "failed" && (!!order.paidAt || order.deliveryLog.some((l: LogRow) => l.step === "failed"))));
   const canRefund = admin && (s === "paid" || s === "delivered" || s === "failed");
   const canCancel = admin && s === "pending";
@@ -53,6 +59,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <h3>Order</h3>
           <dl className="st-dl">
             <dt>Player</dt><dd>{order.mcName}{order.mcUuid && <><br /><small className="muted">{order.mcUuid}</small></>}</dd>
+            {admin && <><dt>Discord account</dt><dd>{buyer?.username || "—"}{buyer?.discordId && <><br /><small className="muted">{buyer.discordId}</small></>}</dd></>}
             <dt>Payment via</dt><dd>{order.provider}</dd>
             <dt>Provider order</dt><dd>{order.providerOrderId || "—"}</dd>
             <dt>Provider payment</dt><dd>{order.providerPaymentId || "—"}</dd>
@@ -85,10 +92,60 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       </div>
 
       {admin && (
+        customerManualPayment && (
+          <div className="card st-manual-review">
+            <h3>Customer UPI payment review</h3>
+            <dl className="st-dl">
+              <dt>Proof status</dt><dd><span className={statusClass(proofStatus)}>{proofStatus.replace(/_/g, " ")}</span></dd>
+              <dt>UPI reference</dt><dd>{order.manualPaymentProof?.utr || "—"}</dd>
+              <dt>Submitted</dt><dd>{fmtDate(order.manualPaymentProof?.submittedAt)}</dd>
+              {order.manualPaymentProof?.reviewedAt && <><dt>Reviewed</dt><dd>{fmtDate(order.manualPaymentProof.reviewedAt)} by {order.manualPaymentProof.reviewedBy || "staff"}</dd></>}
+              {order.manualPaymentProof?.rejectionReason && <><dt>Rejection reason</dt><dd>{order.manualPaymentProof.rejectionReason}</dd></>}
+            </dl>
+            {canPay && <p className="st-note">After you confirm the bank credit, approval marks the order paid and automatically starts delivery using this product&apos;s configured rewards.</p>}
+            {canPay && (
+              <form action={markOrderPaid} className="st-form">
+                <input type="hidden" name="id" value={id} />
+                <label className="check">
+                  <input type="checkbox" name="confirmBankCredit" required />
+                  <span><b>I confirmed the exact amount is credited in the Turture payment account</b><small>A screenshot alone is not proof of received funds. Approval triggers delivery.</small></span>
+                </label>
+                <button className="btn primary sm">Confirm payment &amp; deliver</button>
+              </form>
+            )}
+            {canRejectProof && (
+              <form action={rejectManualPaymentProof} className="st-form">
+                <input type="hidden" name="id" value={id} />
+                <label className="field">
+                  <span>Reason for rejection</span>
+                  <input name="reason" maxLength={300} minLength={5} required placeholder="For example: reference does not match the bank entry" />
+                </label>
+                <button className="btn st-danger sm">Reject proof</button>
+              </form>
+            )}
+            {order.manualPaymentProof?.mimeType && (
+              <div className="st-proof-image">
+                <Image
+                  src={`/api/admin/store/orders/${id}/payment-proof`}
+                  alt={`Payment proof for ${order.orderNo}`}
+                  width={640}
+                  height={480}
+                  unoptimized
+                />
+              </div>
+            )}
+            {s === "pending" && proofStatus !== "submitted" && (
+              <p className="st-note">No submitted proof is awaiting review. Do not mark this customer order paid without a submitted reference and confirmed bank credit.</p>
+            )}
+          </div>
+        )
+      )}
+
+      {admin && (
         <div className="card">
           <h3>Actions</h3>
           <div className="st-actions" style={{ marginTop: 12 }}>
-            {canPay && (
+            {canPay && !customerManualPayment && (
               <form action={markOrderPaid}>
                 <input type="hidden" name="id" value={id} />
                 <button className="btn primary sm">Mark paid &amp; deliver</button>

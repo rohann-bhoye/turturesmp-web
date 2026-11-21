@@ -5,6 +5,7 @@ import { connectDB } from "@/server/db";
 import { Product } from "@/server/models/Store";
 import { getCurrentUser } from "@/server/session";
 import { gatewayConfig } from "@/server/checkout/gateways";
+import { getManualUpiConfig } from "@/server/checkout/manual-upi";
 import { formatMoney } from "@/server/checkout/validate";
 import "../../checkout.css";
 
@@ -39,6 +40,7 @@ export default async function Checkout({ params, searchParams }: { params: Promi
 
   const user = await getCurrentUser().catch(() => null);
   const cfg = gatewayConfig();
+  const manualUpi = getManualUpiConfig();
 
   return (
     <PageShell title="Checkout" intro={`You are buying ${product.name}.`} art="diamond">
@@ -74,7 +76,8 @@ export default async function Checkout({ params, searchParams }: { params: Promi
                 slug={product.slug}
                 productName={product.name}
                 price={{ inr: formatMoney(product.price.inr, "INR"), usd: formatMoney(product.price.usd, "USD") }}
-                inrEnabled={cfg.razorpay}
+                razorpayEnabled={cfg.razorpay}
+                manualUpiEnabled={manualUpi.enabled}
                 usdEnabled={cfg.stripe}
                 defaultName={user.minecraftName || ""}
                 cancelled={cancelled === "1"}

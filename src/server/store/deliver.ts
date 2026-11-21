@@ -38,7 +38,7 @@ export async function deliverOrder(orderId: string): Promise<Result> {
     },
     { $set: { deliveredAt: now } }, // claim marker; replaced by the real time (or removed on failure) below
     { new: true }
-  );
+  ).select("-manualPaymentProof.image");
   if (!order) {
     const cur = await Order.findById(orderId).select("status").lean();
     if (!cur) return { ok: false, message: "Order not found." };

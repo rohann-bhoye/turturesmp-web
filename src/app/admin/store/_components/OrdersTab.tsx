@@ -28,7 +28,7 @@ export default async function OrdersTab({ status, q, page, showNew, canEdit }: P
       .sort({ createdAt: -1 })
       .skip((pageNo - 1) * PAGE)
       .limit(PAGE + 1)
-      .select("orderNo mcName items currency total status provider createdAt")
+      .select("orderNo mcName items currency total status provider createdAt manualPaymentRequired manualPaymentProof.status")
       .lean(),
     showNew && canEdit ? Product.find({ active: true }).sort({ sortOrder: 1 }).select("name slug price").lean() : Promise.resolve([]),
   ]);
@@ -90,7 +90,7 @@ export default async function OrdersTab({ status, q, page, showNew, canEdit }: P
       <div className="card table-wrap">
         {orders.length ? (
           <table>
-            <thead><tr><th>Order</th><th>Player</th><th>Items</th><th className="st-num">Total</th><th>Status</th><th>Via</th><th>Date</th></tr></thead>
+            <thead><tr><th>Order</th><th>Player</th><th>Items</th><th className="st-num">Total</th><th>Status</th><th>Payment review</th><th>Via</th><th>Date</th></tr></thead>
             <tbody>
               {orders.map((o) => (
                 <tr key={String(o._id)}>
@@ -99,6 +99,7 @@ export default async function OrdersTab({ status, q, page, showNew, canEdit }: P
                   <td>{o.items.map((i: { name?: string | null; slug?: string | null; qty?: number | null }) => `${i.name || i.slug}${(i.qty ?? 1) > 1 ? ` ×${i.qty}` : ""}`).join(", ") || "—"}</td>
                   <td className="st-num">{formatMoney(o.total, o.currency as "INR" | "USD")}</td>
                   <td><span className={statusClass(o.status)}>{o.status}</span></td>
+                  <td>{o.manualPaymentRequired ? <span className={statusClass(o.manualPaymentProof?.status || "not_submitted")}>{(o.manualPaymentProof?.status || "not submitted").replace(/_/g, " ")}</span> : "—"}</td>
                   <td>{o.provider}</td>
                   <td className="st-nowrap">{fmtDate(o.createdAt)}</td>
                 </tr>

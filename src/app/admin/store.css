@@ -45,6 +45,9 @@
 .st-chip.s-failed, .st-chip.s-expired { background: color-mix(in srgb, var(--red) 20%, transparent); color: var(--red); }
 .st-chip.s-refunded, .st-chip.s-cancelled, .st-chip.s-archived, .st-chip.s-off { background: var(--surface-2); color: var(--muted); }
 .st-chip.s-featured { background: color-mix(in srgb, var(--gold) 22%, transparent); color: var(--gold); }
+.st-chip.s-submitted { background: color-mix(in srgb, var(--gold) 22%, transparent); color: var(--gold); }
+.st-chip.s-rejected { background: color-mix(in srgb, var(--red) 20%, transparent); color: var(--red); }
+.st-chip.s-approved { background: color-mix(in srgb, var(--em) 20%, transparent); color: var(--em); }
 
 /* buttons */
 .btn.st-danger { background: color-mix(in srgb, var(--red) 16%, transparent); border-color: color-mix(in srgb, var(--red) 45%, transparent); color: var(--red); }
@@ -74,6 +77,9 @@
 .st-log small { color: var(--muted); display: block; }
 .st-pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 .st-total td { font-weight: 800; }
+.st-manual-review { display: grid; gap: 14px; }
+.st-proof-image { max-width: 640px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: #fff; }
+.st-proof-image img { display: block; width: 100%; height: auto; }
 
 @media (max-width: 700px) {
   .st-grid2 { grid-template-columns: 1fr; }

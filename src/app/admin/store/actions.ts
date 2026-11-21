@@ -344,16 +344,77 @@ export async function markOrderPaid(f: FormData) {
   const id = str(f, "id", 24);
   if (!OID.test(id)) return go("orders", "error", "Invalid request.");
   await connectDB();
+
+  const pendingOrder = await Order.findOne({ _id: id, provider: "manual", status: "pending" })
+    .select("manualPaymentRequired manualPaymentProof.status couponCode orderNo");
+  if (!pendingOrder) return goOrder(id, "error", "Only pending manual orders can be marked paid here. Gateway orders are paid through the payment provider.");
+
+  const customerPayment = pendingOrder.manualPaymentRequired === true;
+  if (customerPayment && (pendingOrder.manualPaymentProof?.status !== "submitted" || f.get("confirmBankCredit") !== "on")) {
+    return goOrder(id, "error", "Review the submitted proof and confirm the exact payment is present in the bank account before approving.");
+  }
+
+  const now = new Date();
+  const match: Record<string, unknown> = { _id: id, provider: "manual", status: "pending" };
+  if (customerPayment) match["manualPaymentProof.status"] = "submitted";
   const order = await Order.findOneAndUpdate(
-    { _id: id, provider: "manual", status: "pending" },
-    { $set: { status: "paid", paidAt: new Date() }, $push: { deliveryLog: { at: new Date(), step: "marked paid", ok: true, message: `by ${user.username}` } } },
+    match,
+    {
+      $set: {
+        status: "paid",
+        paidAt: now,
+        ...(customerPayment && {
+          "manualPaymentProof.status": "approved",
+          "manualPaymentProof.reviewedAt": now,
+          "manualPaymentProof.reviewedBy": user.username,
+          "manualPaymentProof.rejectionReason": null,
+        }),
+      },
+      $push: { deliveryLog: { at: now, step: customerPayment ? "manual payment verified" : "marked paid", ok: true, message: `by ${user.username}` } },
+    },
     { new: true }
-  );
-  if (!order) return goOrder(id, "error", "Only pending manual orders can be marked paid here. Gateway orders are paid through the payment provider.");
+  ).select("-manualPaymentProof.image");
+  if (!order) return goOrder(id, "error", "This order changed while you were reviewing it. Refresh and check its current status.");
+  if (order.couponCode) await Coupon.updateOne({ code: order.couponCode }, { $inc: { used: 1 } });
   const r = await deliverOrder(id);
-  await audit(user, "store.order.paid", order.orderNo, { delivered: r.ok, message: r.message });
+  await audit(user, "store.order.paid", order.orderNo, { delivered: r.ok, message: r.message, manualProofVerified: customerPayment });
   refreshStore();
   return goOrder(id, r.ok ? "ok" : "error", r.ok ? `Marked paid. ${r.message}` : `Marked paid, but delivery failed: ${r.message}`);
+}
+
+export async function rejectManualPaymentProof(f: FormData) {
+  const user = await requireRole("admin");
+  const id = str(f, "id", 24);
+  const reason = str(f, "reason", 300);
+  if (!OID.test(id)) return go("orders", "error", "Invalid request.");
+  if (reason.length < 5) return goOrder(id, "error", "Add a short reason so the customer knows what to correct.");
+
+  await connectDB();
+  const now = new Date();
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: id,
+      provider: "manual",
+      manualPaymentRequired: true,
+      status: "pending",
+      "manualPaymentProof.status": "submitted",
+    },
+    {
+      $set: {
+        "manualPaymentProof.status": "rejected",
+        "manualPaymentProof.reviewedAt": now,
+        "manualPaymentProof.reviewedBy": user.username,
+        "manualPaymentProof.rejectionReason": reason,
+      },
+      $push: { deliveryLog: { at: now, step: "manual payment proof rejected", ok: false, message: `by ${user.username}: ${reason}` } },
+    },
+    { new: true },
+  ).select("-manualPaymentProof.image");
+  if (!order) return goOrder(id, "error", "No pending submitted proof is available to reject.");
+
+  await audit(user, "store.order.payment_proof.reject", order.orderNo, { reason });
+  refreshStore();
+  return goOrder(id, "ok", "Payment proof rejected. The customer can submit corrected details.");
 }
 
 export async function redeliverOrder(f: FormData) {
@@ -369,7 +430,7 @@ export async function redeliverOrder(f: FormData) {
     },
     { $set: { status: "paid" }, $unset: { deliveredAt: 1 }, $push: { deliveryLog: { at: new Date(), step: "re-delivery requested", ok: true, message: `by ${user.username}` } } },
     { new: true }
-  );
+  ).select("-manualPaymentProof.image");
   if (!order) return goOrder(id, "error", "Only delivered orders, or paid orders whose delivery failed, can be re-delivered.");
   const r = await deliverOrder(id);
   await audit(user, "store.order.redeliver", order.orderNo, { ok: r.ok, message: r.message });
@@ -388,7 +449,7 @@ export async function refundOrder(f: FormData) {
     { _id: id, status: { $in: ["paid", "delivered", "failed"] } },
     { $set: { status: "refunded", refundedAt: new Date() } },
     { new: true }
-  );
+  ).select("-manualPaymentProof.image");
   if (!order) return goOrder(id, "error", "Only paid, delivered or failed orders can be refunded.");
   const rev = await revokeOrderEntitlements(id, { createdBy: user.username });
   await Order.updateOne(
@@ -409,10 +470,10 @@ export async function cancelOrder(f: FormData) {
     { _id: id, status: "pending" },
     { $set: { status: "cancelled" }, $push: { deliveryLog: { at: new Date(), step: "cancelled", ok: true, message: `by ${user.username}` } } },
     { new: true }
-  );
+  ).select("-manualPaymentProof.image");
   if (!order) return goOrder(id, "error", "Only pending orders can be cancelled.");
   // Give reserved stock back (manual orders take stock when they are created).
-  if (order.provider === "manual") {
+  if (order.provider === "manual" && !order.manualPaymentRequired) {
     for (const it of order.items) await Product.updateOne({ slug: it.slug, stock: { $type: "number" } }, { $inc: { stock: it.qty ?? 1 } });
   }
   await audit(user, "store.order.cancel", order.orderNo);
